@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DataLens — AI Data Dictionary Platform</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.2/sql-wasm.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Loading overlay -->
+<div id="loading-overlay" class="loading-overlay" style="display:none;">
+  <div class="loader-ring"></div>
+  <div class="loading-text" id="loading-text">Analyzing schema...</div>
+</div>
+
+<!-- Toast container -->
+<div class="toast-container" id="toast-container"></div>
+
+<!-- HEADER -->
+<header>
+  <a class="logo" href="#" onclick="goTab('landing');return false;">
+    <div class="logo-dot"></div>
+    DataLens
+  </a>
+
+  <nav id="main-nav">
+    <button class="nav-tab active" onclick="goTab('landing')"   id="tab-landing">  ⚡ Connect  </button>
+    <button class="nav-tab"        onclick="goTab('schema')"    id="tab-schema">   🗂️ Schema   </button>
+    <button class="nav-tab"        onclick="goTab('analysis')"  id="tab-analysis"> 🤖 AI Docs  </button>
+    <button class="nav-tab"        onclick="goTab('chat')"      id="tab-chat">     💬 Chat     </button>
+    <button class="nav-tab"        onclick="goTab('er')"        id="tab-er">       🔗 ER Diagram</button>
+    <button class="nav-tab"        onclick="goTab('quality')"   id="tab-quality">  📊 Quality  </button>
+    <button class="nav-tab"        onclick="goTab('export')"    id="tab-export">   📦 Export   </button>
+  </nav>
+
+  <div class="header-right">
+    <span id="schema-badge" style="display:none;" class="section-tag"></span>
+    <button class="theme-toggle" id="theme-btn" onclick="toggleTheme()" title="Toggle theme">🌙</button>
+    <button class="btn btn-ghost btn-sm" onclick="resetAll()">Reset</button>
+  </div>
+</header>
+
+<!-- MAIN -->
+<main>
+
+  <!-- ===== LANDING ===== -->
+  <section class="section active" id="section-landing">
+    <div class="landing-hero">
+      <h1>AI-Powered<br>Data Dictionary</h1>
+      <p>Connect your schema, get AI-generated documentation and explore your data through natural language.</p>
+    </div>
+
+    <!-- Server status bar (replaces API key input) -->
+    <div class="status-bar">
+      <label>🖥️ Server</label>
+      <div class="status-provider">
+        <div class="status-dot loading" id="server-dot"></div>
+        <span class="status-text" id="server-status-text">Connecting to server...</span>
+      </div>
+      <div class="provider-pills" id="provider-pills">
+        <!-- filled by JS -->
+      </div>
+      <select class="provider-select" id="model-select" title="Select model"></select>
+    </div>
+
+    <div class="input-cards">
+      <!-- DDL Paste -->
+      <div class="input-card">
+        <div class="card-icon">📝</div>
+        <h3>Paste SQL DDL</h3>
+        <p>Paste CREATE TABLE statements. Supports PostgreSQL, MySQL, SQL Server, Snowflake syntax.</p>
+        <textarea class="ddl-area" id="ddl-input" placeholder="CREATE TABLE users (&#10;  id SERIAL PRIMARY KEY,&#10;  email VARCHAR(255) UNIQUE NOT NULL,&#10;  created_at TIMESTAMP DEFAULT NOW(),&#10;  name VARCHAR(100)&#10;);"></textarea>
+        <div class="flex gap-2 mt-2">
+          <button class="btn btn-primary w-full" onclick="parseDDL()">🚀 Analyze Schema</button>
+          <button class="btn btn-ghost btn-sm"   onclick="loadSample()">Sample</button>
+        </div>
+      </div>
+
+      <!-- SQL File Upload -->
+      <div class="input-card">
+        <div class="card-icon">📂</div>
+        <h3>Upload SQL File</h3>
+        <p>Upload a .sql file with your schema DDL. All tables are parsed automatically.</p>
+        <label class="file-drop" onclick="document.getElementById('sql-file-input').click()">
+          <input type="file" id="sql-file-input" accept=".sql,.ddl,.txt" onchange="handleSQLFile(event)">
+          <div class="file-drop-icon">📄</div>
+          <p>Click or drop .sql / .ddl file here</p>
+          <p style="margin-top:4px;font-size:11px;color:var(--text-muted);" id="sql-file-name">No file selected</p>
+        </label>
+        <button class="btn btn-primary w-full" id="upload-sql-btn" disabled onclick="parseDDL()">📥 Load Schema</button>
+      </div>
+
+      <!-- SQLite Upload -->
+      <div class="input-card">
+        <div class="card-icon">🗄️</div>
+        <h3>Upload SQLite DB</h3>
+        <p>Upload a .db or .sqlite file. Schema and row counts are read in-browser via WebAssembly.</p>
+        <label class="file-drop" onclick="document.getElementById('db-file-input').click()">
+          <input type="file" id="db-file-input" accept=".db,.sqlite,.sqlite3" onchange="handleDBFile(event)">
+          <div class="file-drop-icon">🗄️</div>
+          <p>Click or drop .db / .sqlite file here</p>
+          <p style="margin-top:4px;font-size:11px;color:var(--text-muted);" id="db-file-name">No file selected</p>
+        </label>
+        <button class="btn btn-primary w-full" id="upload-db-btn" disabled onclick="loadSQLiteDB()">🔌 Connect & Analyze</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== SCHEMA ===== -->
+  <section class="section" id="section-schema">
+    <div class="section-heading">
+      <h2>Schema Browser <span class="section-tag" id="table-count-label">0 tables</span></h2>
+      <button class="btn btn-ghost btn-sm" onclick="goTab('analysis')">🤖 Generate AI Docs</button>
+    </div>
+    <div class="schema-layout">
+      <div class="sidebar">
+        <div class="sidebar-header">
+          <h3>Tables</h3>
+          <span class="text-xs text-muted mono" id="sidebar-count">0</span>
+        </div>
+        <div class="sidebar-search">
+          <input type="text" class="search-input" placeholder="Search tables…" oninput="filterTables(this.value)">
+        </div>
+        <div class="table-list" id="table-list"></div>
+      </div>
+      <div class="schema-main" id="schema-main-content">
+        <div class="empty-state">
+          <div class="es-icon">🗂️</div>
+          <h3>Select a table</h3>
+          <p>Choose a table from the sidebar to view columns, constraints, and AI summary.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== AI ANALYSIS ===== -->
+  <section class="section" id="section-analysis">
+    <div class="section-heading">
+      <h2>AI Documentation</h2>
+      <button class="btn btn-primary" onclick="generateAllAnalysis()">🤖 Analyze All Tables</button>
+    </div>
+    <div class="analysis-grid" id="analysis-grid">
+      <div class="empty-state" style="grid-column:1/-1;">
+        <div class="es-icon">🤖</div>
+        <h3>No analysis yet</h3>
+        <p>Load a schema, then click "Analyze All Tables".</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== CHAT ===== -->
+  <section class="section" id="section-chat">
+    <div class="chat-layout">
+      <div class="chat-panel">
+        <div class="panel-header">
+          <div class="panel-title">💬 Schema Assistant
+            <span class="section-tag" id="chat-provider-label" style="margin-left:8px;"></span>
+          </div>
+          <button class="btn btn-ghost btn-sm" onclick="clearChat()">Clear</button>
+        </div>
+        <div class="chat-messages" id="chat-messages">
+          <div class="chat-message">
+            <div class="msg-avatar ai">🤖</div>
+            <div class="msg-content">
+              <div class="msg-name ai">DataLens AI</div>
+              <div class="msg-text">Hi! I'm your schema assistant. Load a schema and ask me anything — table purposes, relationships, SQL queries, data quality. What would you like to know?</div>
+            </div>
+          </div>
+        </div>
+        <div class="chat-input-area">
+          <textarea class="chat-input" id="chat-input" placeholder="Ask about your schema…" onkeydown="chatKeydown(event)" rows="1"></textarea>
+          <button class="btn btn-primary" onclick="sendChat()" id="chat-send-btn">Send</button>
+        </div>
+      </div>
+
+      <div class="chat-sidebar-panel">
+        <div class="quick-qs">
+          <h4>Quick Questions</h4>
+          <button class="quick-q" onclick="quickAsk('What tables are in this schema and what are their purposes?')">📋 What tables exist?</button>
+          <button class="quick-q" onclick="quickAsk('What are all primary and foreign key relationships?')">🔗 Show all relationships</button>
+          <button class="quick-q" onclick="quickAsk('Which tables have the most columns and why might they be complex?')">📊 Most complex tables?</button>
+          <button class="quick-q" onclick="quickAsk('Generate a SQL query to join all related tables together')">💾 Generate JOIN query</button>
+          <button class="quick-q" onclick="quickAsk('What data quality issues exist? Check nullable columns, missing constraints.')">⚠️ Data quality issues</button>
+          <button class="quick-q" onclick="quickAsk('Suggest indexes to optimize query performance')">⚡ Suggest indexes</button>
+          <button class="quick-q" onclick="quickAsk('What business domain does this schema represent?')">🏢 Business domain?</button>
+          <button class="quick-q" onclick="quickAsk('Are there normalization issues or design improvements?')">🔧 Design improvements</button>
+        </div>
+        <div class="divider"></div>
+        <div>
+          <h4 class="text-xs text-muted mono" style="text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Loaded Tables</h4>
+          <div id="chat-schema-info" class="text-xs text-muted" style="line-height:1.7;">No schema loaded.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== ER DIAGRAM ===== -->
+  <section class="section" id="section-er">
+    <div class="section-heading">
+      <h2>ER Diagram</h2>
+      <div class="flex gap-2">
+        <button class="btn btn-ghost btn-sm" onclick="renderER()">🔄 Re-render</button>
+        <button class="btn btn-ghost btn-sm" onclick="downloadERSVG()">⬇ Export SVG</button>
+      </div>
+    </div>
+    <div class="er-container">
+      <div class="er-toolbar">
+        <span class="text-xs text-muted">Drag to pan • Scroll to zoom • Drag nodes to reposition</span>
+        <button class="btn btn-ghost btn-sm" onclick="resetERView()">Reset View</button>
+      </div>
+      <svg id="er-svg"></svg>
+    </div>
+  </section>
+
+  <!-- ===== QUALITY ===== -->
+  <section class="section" id="section-quality">
+    <div class="section-heading">
+      <h2>Data Quality</h2>
+      <button class="btn btn-primary" onclick="generateQuality()">📊 Run Analysis</button>
+    </div>
+    <div id="quality-content">
+      <div class="empty-state">
+        <div class="es-icon">📊</div>
+        <h3>No quality data yet</h3>
+        <p>Load a schema and click "Run Analysis".</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== EXPORT ===== -->
+  <section class="section" id="section-export">
+    <div class="section-heading"><h2>Export Documentation</h2></div>
+    <div class="export-section">
+      <div class="export-card">
+        <div class="export-info">
+          <h3>📄 JSON Data Dictionary</h3>
+          <p>Machine-readable JSON with schema, AI summaries, relationships, and quality metrics.</p>
+        </div>
+        <button class="btn btn-primary" onclick="exportJSON()">⬇ Download JSON</button>
+      </div>
+      <div class="export-card">
+        <div class="export-info">
+          <h3>📝 Markdown Documentation</h3>
+          <p>Human-readable docs with table descriptions, column details, and recommendations.</p>
+        </div>
+        <button class="btn btn-amber" onclick="exportMarkdown()">⬇ Download Markdown</button>
+      </div>
+      <div class="export-card">
+        <div class="export-info">
+          <h3>💾 Save Session</h3>
+          <p>Save schema and AI analysis to browser localStorage for future sessions.</p>
+        </div>
+        <button class="btn btn-ghost" onclick="saveToLocal()">💾 Save</button>
+      </div>
+      <div class="export-card">
+        <div class="export-info">
+          <h3>📂 Restore Session</h3>
+          <p>Reload a previously saved schema and analysis.</p>
+        </div>
+        <button class="btn btn-ghost" onclick="loadFromLocal()">📂 Load</button>
+      </div>
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Preview</div>
+          <div class="flex gap-2">
+            <button class="btn btn-ghost btn-sm" onclick="setPreviewMode('json')">JSON</button>
+            <button class="btn btn-ghost btn-sm" onclick="setPreviewMode('md')">Markdown</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="export-preview" id="export-preview">// Load a schema to see the preview</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<script src="script.js"></script>
+</body>
+</html>
